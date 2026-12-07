@@ -804,6 +804,7 @@ class MainWindow(QMainWindow):
     def _speech_signature(self) -> tuple:
         """影响发音的参数组合：变了才需要重建音频。"""
         s = self.settings
+        per = getattr(s, "persona", None)
         return (
             round(float(s.speed), 3),
             int(s.pitch),
@@ -813,6 +814,10 @@ class MainWindow(QMainWindow):
             s.edge_voice,
             s.sapi_voice,
             int(s.mambo.active_preset),
+            bool(getattr(per, "enabled", False)),
+            bool(getattr(per, "rewrite", False)),
+            round(float(getattr(per, "strength", 1.0) or 1.0), 2),
+            bool(getattr(per, "ref_switch", False)),
         )
 
     def _after_settings(self) -> None:

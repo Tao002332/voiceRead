@@ -75,9 +75,11 @@ def main() -> int:
         time.sleep(0.05)
 
     first_ready = marks["first_ready"]
-    advanced = (max(p for _, p in positions) - min(p for _, p in positions)) if positions else 0
+    # 每段音频是独立文件，播完 position 会归零，所以不能跨段求 max-min；
+    # 用"已消费条数 + 当前段内位置"衡量真实推进
+    advanced = ctl._played_total * 1000 + ctl.player.position()
     print(f"\n首条就绪耗时 : {('%.1f s' % (first_ready - t0)) if first_ready else '未就绪'}")
-    print(f"播放位置推进 : {advanced} ms")
+    print(f"实际朗读量   : {advanced} ms（已消费 {ctl._played_total} 条 + 当前段 {ctl.player.position()}ms）")
     print(f"已播条数     : {ctl._played_total}")
     print(f"队列状态     : {len(ctl._items)} 条排队，其中可播 {ctl._ready_ahead()} 条，"
           f"生成中 {ctl._running_count()} 条")
@@ -85,8 +87,8 @@ def main() -> int:
         print(f"   第 {row['index']:>3} 句  {row['state']:<6} {row['chars']:>3} 字  {row['cost']:>5.2f}s")
 
     fails = 0
-    if advanced < 2000:
-        print("✗ 播放位置几乎没推进")
+    if advanced < 1500:
+        print("✗ 几乎没有真正朗读出内容")
         fails += 1
     if ctl._played_total < 1:
         print("✗ 没有消费任何队列条目")

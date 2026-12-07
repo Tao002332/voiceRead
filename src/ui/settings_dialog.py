@@ -157,6 +157,49 @@ class SettingsDialog(QDialog):
         form2.addRow("", self._wrap(test_row))
         root.addWidget(prosody_box)
 
+        # ---- 朗诵人格
+        persona_box = QGroupBox("朗诵人格（根据上下文调整念法）")
+        pform = QFormLayout(persona_box)
+
+        self.persona_enable = QCheckBox("启用朗诵人格")
+        self.persona_enable.setToolTip("按句子的情绪调整语速、音调、停顿；字幕始终显示原著原文")
+        pform.addRow("", self.persona_enable)
+
+        self.persona_mode = QComboBox()
+        self.persona_mode.addItem("仅规则（只调语速/停顿，不改字）", "rule")
+        self.persona_mode.addItem("规则 + 轻改写（只动句末标点）", "rewrite")
+        self.persona_mode.setToolTip(
+            "轻改写只把「。」换成「……」、「！」换成「！！」这类标点改动，\n"
+            "并做字符相似度校验，改动过大自动退回原文；字幕仍然显示原文"
+        )
+        pform.addRow("人格模式", self.persona_mode)
+
+        self.persona_strength = QSlider(Qt.Orientation.Horizontal)
+        self.persona_strength.setRange(0, 200)
+        self.persona_strength.setFixedWidth(220)
+        self.persona_strength_label = QLabel("100%")
+        self.persona_strength.valueChanged.connect(
+            lambda v: self.persona_strength_label.setText(f"{v}%")
+        )
+        srow = QHBoxLayout()
+        srow.addWidget(self.persona_strength)
+        srow.addWidget(self.persona_strength_label)
+        srow.addStretch(1)
+        pform.addRow("人格强度", self._wrap(srow))
+
+        self.persona_ref = QCheckBox("按情绪切换参考音频（需同名的曼波预设）")
+        self.persona_ref.setToolTip(
+            "例如预设里有「曼波-怒」「曼波-悲」，就把愤怒/悲伤的句子切过去念；\n"
+            "没有同名预设时自动忽略，只靠语速和停顿表现情绪"
+        )
+        pform.addRow("", self.persona_ref)
+
+        hint = QLabel("字幕始终显示原著原文；人格只影响朗读的语气、节奏和停顿。")
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        pform.addRow("", hint)
+        root.addWidget(persona_box)
+
         # ---- 曼波本地服务
         self.mambo_box = QGroupBox("曼波本地服务（GPT-SoVITS）")
         mform = QFormLayout(self.mambo_box)
@@ -360,6 +403,13 @@ class SettingsDialog(QDialog):
         self.strength_slider.setValue(int(round(s.prosody_strength * 100)))
         self.strength_value.setText(f"{int(round(s.prosody_strength * 100))}%")
         self.prefetch_spin.setValue(int(s.prefetch))
+
+        per = getattr(s, "persona", None)
+        if per is not None:
+            self.persona_enable.setChecked(bool(per.enabled))
+            self.persona_mode.setCurrentIndex(1 if per.rewrite else 0)
+            self.persona_strength.setValue(int(round(float(per.strength or 1.0) * 100)))
+            self.persona_ref.setChecked(bool(per.ref_switch))
 
         self.mambo_url.setText(s.mambo.base_url)
         self.auto_start.setChecked(bool(s.mambo.auto_start))
@@ -639,6 +689,13 @@ class SettingsDialog(QDialog):
         s.auto_prosody = self.auto_prosody.isChecked()
         s.prosody_strength = max(0.0, min(2.0, self.strength_slider.value() / 100))
         s.prefetch = int(self.prefetch_spin.value())
+
+        per = getattr(s, "persona", None)
+        if per is not None:
+            per.enabled = self.persona_enable.isChecked()
+            per.rewrite = self.persona_mode.currentData() == "rewrite"
+            per.strength = max(0.0, min(2.0, self.persona_strength.value() / 100))
+            per.ref_switch = self.persona_ref.isChecked()
 
         self._store_preset_fields()
         s.mambo.base_url = self.mambo_url.text().strip() or "http://127.0.0.1:9880"

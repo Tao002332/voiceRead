@@ -16,6 +16,8 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any
 
+from .core.persona import PersonaSettings
+
 
 def app_data_dir() -> Path:
     base = os.getenv("APPDATA") or os.getenv("LOCALAPPDATA")
@@ -143,6 +145,7 @@ class Settings:
     first_run_done: bool = False
     subtitle: SubtitleSettings = field(default_factory=SubtitleSettings)
     mambo: MamboSettings = field(default_factory=MamboSettings)
+    persona: PersonaSettings = field(default_factory=PersonaSettings)
 
     # ---------- 读写 ----------
     @classmethod
@@ -153,7 +156,7 @@ class Settings:
             raw = {}
         s = cls()
         for key, value in raw.items():
-            if key in ("subtitle", "mambo") and isinstance(value, dict):
+            if key in ("subtitle", "mambo", "persona") and isinstance(value, dict):
                 sub = getattr(s, key)
                 for k, v in value.items():
                     if hasattr(sub, k):

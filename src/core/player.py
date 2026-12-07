@@ -26,6 +26,7 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 
 from ..config import DATA_DIR, Settings
 from .library import Book
+from .persona import Persona
 from .textproc import Prosody, analyze, clean_for_tts, is_speakable, prepare_chapter
 from .tts.base import SpeechRequest
 from .tts.service import SynthesisService
@@ -65,6 +66,9 @@ class _Item:
     started_at: float = 0.0
     finished_at: float = 0.0
     error: str = ""
+    emotion: str = ""            # 朗诵人格判定出的情绪（仅用于展示/调试）
+    gap_ms: int = 0              # 该句之后额外停顿
+    speech: str = ""             # 实际送 TTS 的文本（可能只差标点）
 
     @property
     def state_label(self) -> str:
@@ -93,6 +97,7 @@ class PlaybackController(QObject):
         super().__init__(parent)
         self.settings = settings
         self.service = service
+        self.persona = Persona(settings)
         self.book: Book | None = None
         self.chapter_index = 0
         self.sentences: list = []
@@ -206,14 +211,27 @@ class PlaybackController(QObject):
     def _make_item(self, index: int) -> _Item:
         text = self.sentences[index].text
         item = _Item(index=index, chars=len(text))
-        if not is_speakable(clean_for_tts(text)):
+        clean = clean_for_tts(text)
+        if not is_speakable(clean):
             item.state = "ready"
             item.duration = PAUSE_ONLY_MS / 1000.0
             return item
         prosody = self.prosodies[index] if index < len(self.prosodies) else Prosody()
-        req = self._build_request(text, prosody)
+        # 朗诵人格：先决定「这句怎么念」，再合成；字幕仍然用原文
+        pres = self.persona.apply(clean, self._preset_names())
+        item.emotion = pres.emotion
+        item.gap_ms = pres.gap_ms
+        item.speech = pres.text
+        req = self._build_request(text, prosody, pres)
         item.key = self.service.key_for(req.text, req)
         return item
+
+    def _preset_names(self) -> tuple[str, ...]:
+        out: list[str] = []
+        for preset in (getattr(self.settings.mambo, "presets", None) or []):
+            if isinstance(preset, dict) and preset.get("name"):
+                out.append(str(preset["name"]))
+        return tuple(out)
 
     def _pump(self) -> None:
         """把 [队列头, 队列头+depth) 补进预加载队列；已就绪的直接标记。"""
@@ -442,14 +460,24 @@ class PlaybackController(QObject):
         self.player.stop()
         self._manual_stop = False
 
-    def _build_request(self, text: str, prosody: Prosody) -> SpeechRequest:
-        rate = max(0.5, min(2.0, self.settings.speed * prosody.rate))
+    def _build_request(self, text: str, prosody: Prosody, persona=None) -> SpeechRequest:
+        rate = self.settings.speed * prosody.rate
         pitch = (self.settings.pitch + prosody.pitch) if self.settings.auto_prosody else self.settings.pitch
+        voice = self._current_voice()
+        spoken = clean_for_tts(text) or text
+        if persona is not None:
+            # 人格只影响「怎么念」：语速倍率、音调、参考音；文本最多差几个标点
+            rate *= max(0.5, min(1.6, 1.0 + persona.speed_delta))
+            pitch += persona.pitch_delta
+            if persona.ref_name:
+                voice = persona.ref_name
+            if persona.text:
+                spoken = persona.text
         return SpeechRequest(
-            text=clean_for_tts(text) or text,
-            rate=round(rate, 3),
+            text=spoken,
+            rate=round(max(0.5, min(2.0, rate)), 3),
             pitch=int(max(-60, min(60, pitch))),
-            voice=self._current_voice(),
+            voice=voice,
             style=prosody.kind,
         )
 
@@ -487,9 +515,11 @@ class PlaybackController(QObject):
         nxt = index + 1
         if nxt >= len(self.sentences):
             return SEGMENT_TAIL_GAP_MS
+        # 人格判定的情绪停顿（悲伤/低语拉长，愤怒收紧）
+        extra = item.gap_ms if item is not None else 0
         if self.sentences[nxt].start != self.sentences[index].end:
-            return PARAGRAPH_GAP_MS
-        return SENTENCE_GAP_MS
+            return max(0, PARAGRAPH_GAP_MS + extra)
+        return max(0, SENTENCE_GAP_MS + extra)
 
     def _build_segment(self, indexes: list[int]) -> tuple[Path, list[float], list[float]] | None:
         """把连续若干句拼成一个可播放的 wav，返回 (路径, 每句起点, 每句时长)。"""
