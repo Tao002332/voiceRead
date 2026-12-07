@@ -198,6 +198,10 @@ class Settings:
                     first["prompt_text"] = text
                     first["prompt_lang"] = "zh"
 
+        # 情绪参考音：如果 refs 目录里存在派生变体，自动注册成预设，
+        # 并顺便建好"情绪 → 预设"的映射（同一段话，只改语速/音色，所以参考文本通用）
+        self._seed_emotion_presets(first)
+
         # 换了台电脑、找不到曼波环境时自动退回 Edge，避免一启动就报错
         if self.engine_id == "mambo" and not first.get("ref_audio_path"):
             self.engine_id = "edge"
@@ -221,6 +225,47 @@ class Settings:
             else:
                 # 有参考音频但没有 venv（还没装环境）：不要自动拉起
                 self.mambo.auto_start = False
+
+    def _seed_emotion_presets(self, base: dict) -> None:
+        """把 refs 目录里的情绪参考音注册成预设，并补上人格的情绪映射。"""
+        ref_path = base.get("ref_audio_path") or ""
+        if not ref_path:
+            return
+        refs_dir = Path(ref_path).parent
+        preset_text = base.get("prompt_text") or ""
+        lang = base.get("prompt_lang") or "zh"
+        wanted = (
+            ("曼波-怒", "mambo_ref_angry.wav", "愤怒"),
+            ("曼波-悲", "mambo_ref_sad.wav", "悲伤"),
+            ("曼波-柔", "mambo_ref_soft.wav", "低语"),
+        )
+        presets = self.mambo.presets
+        names = {str(p.get("name")) for p in presets if isinstance(p, dict)}
+        added = False
+        for name, filename, _emotion in wanted:
+            path = refs_dir / filename
+            if not path.exists():
+                continue
+            if name in names:
+                continue
+            presets.append({
+                "name": name,
+                "ref_audio_path": str(path),
+                "prompt_text": preset_text,
+                "prompt_lang": lang,
+            })
+            names.add(name)
+            added = True
+
+        per = getattr(self, "persona", None)
+        if per is not None:
+            mapping = {"愤怒": "曼波-怒", "激动": "曼波-怒", "悲伤": "曼波-悲", "低语": "曼波-柔"}
+            current = per.ref_map if isinstance(per.ref_map, dict) else {}
+            merged = {k: v for k, v in mapping.items() if v in names}
+            merged.update({k: v for k, v in current.items() if v in names})
+            per.ref_map = merged
+            if added and not per.enabled:
+                pass    # 只补映射，不改用户的启用状态
 
     def save(self) -> None:
         path = getattr(self, "path", None) or (DATA_DIR / "settings.json")

@@ -144,7 +144,19 @@ def main() -> int:
         assert it.speech == clean_for_tts(ctl.sentences[it.index].text), (
             it.speech, ctl.sentences[it.index].text)
         assert "！！" not in it.speech and not it.speech.endswith("……")
-    print("⑥ 关闭人格后不再做任何调整  ✓")
+    print("⑤b 关闭人格后不再做任何调整  ✓")
+
+    # ---- 6) 情绪参考音映射：只有存在同名预设时才切换
+    names = ("曼波", "曼波-怒", "曼波-悲", "曼波-柔")
+    s.persona.enabled = True
+    s.persona.ref_map = {"愤怒": "曼波-怒", "悲伤": "曼波-悲", "低语": "曼波-柔"}
+    per = Persona(s)
+    assert per.apply("他怒吼道：“滚开！”", names).ref_name == "曼波-怒"
+    assert per.apply("她低声啜泣。", names).ref_name == "曼波-悲"
+    assert per.apply("他推开门。", names).ref_name == ""
+    # 预设不存在时必须优雅退化为"不切换"
+    assert per.apply("他怒吼道：“滚开！”", ("曼波",)).ref_name == ""
+    print("⑥ 情绪参考音映射正确，缺预设时自动退化  ✓")
 
     print("\n全部通过：人格只改念法，不改字幕。")
     return 0
